@@ -1,931 +1,705 @@
-import React, { useState, useEffect, useMemo } from "react";
-import {
-  Search, LogIn, UserPlus, Briefcase, Clock, Globe2, CheckCircle2,
-  X, LogOut, LayoutGrid, FileText, UserRound, MapPin, Wallet,
-  ChevronRight, Send, Sparkles, Building2
-} from "lucide-react";
-
-/* ---------------------------------------------------------
-   DATA
---------------------------------------------------------- */
-
-const JOBS = [
-  {
-    id: "j1",
-    title: "Junior Frontend Developer",
-    company: "Nimbus Studio",
-    tz: "WIB (UTC+7)",
-    salary: "Rp 6.000.000 – 8.500.000",
-    tags: ["React", "Tailwind", "Entry Level"],
-    type: "Penuh Waktu",
-  },
-  {
-    id: "j2",
-    title: "Junior Full-Stack Developer",
-    company: "Kirana Labs",
-    tz: "Fleksibel, overlap WIB",
-    salary: "Rp 7.000.000 – 10.000.000",
-    tags: ["Node.js", "React", "MySQL"],
-    type: "Penuh Waktu",
-  },
-  {
-    id: "j3",
-    title: "Web Developer (Fresh Graduate)",
-    company: "Beranda Digital",
-    tz: "WIB (UTC+7)",
-    salary: "Rp 5.500.000 – 7.000.000",
-    tags: ["HTML/CSS", "JavaScript", "Fresh Grad"],
-    type: "Kontrak 6 Bulan",
-  },
-  {
-    id: "j4",
-    title: "Customer Support Specialist",
-    company: "Orbit Commerce",
-    tz: "APAC, shift malam",
-    salary: "Rp 5.000.000 – 6.500.000",
-    tags: ["Bahasa Inggris", "Zendesk"],
-    type: "Penuh Waktu",
-  },
-  {
-    id: "j5",
-    title: "Junior QA Engineer",
-    company: "Sigma Tech",
-    tz: "WIB (UTC+7)",
-    salary: "Rp 6.500.000 – 9.000.000",
-    tags: ["Testing", "Automation", "Entry Level"],
-    type: "Penuh Waktu",
-  },
-  {
-    id: "j6",
-    title: "Content & Social Media Writer",
-    company: "Tinta Kolektif",
-    tz: "Fleksibel",
-    salary: "Rp 4.500.000 – 6.000.000",
-    tags: ["Menulis", "SEO", "Part-time OK"],
-    type: "Freelance",
-  },
-];
-
-const WORLD_CLOCKS = [
-  { city: "Jakarta", zone: "WIB", offset: 7 },
-  { city: "Makassar", zone: "WITA", offset: 8 },
-  { city: "Jayapura", zone: "WIT", offset: 9 },
-  { city: "Singapore", zone: "SGT", offset: 8 },
-  { city: "London", zone: "BST", offset: 1 },
-  { city: "New York", zone: "EDT", offset: -4 },
-];
-
-/* ---------------------------------------------------------
-   STORAGE HELPERS (best-effort, never blocks the UI)
---------------------------------------------------------- */
-
-async function storageGet(key, fallback) {
-  try {
-    const res = await window.storage.get(key, false);
-    return res ? JSON.parse(res.value) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-async function storageSet(key, value) {
-  try {
-    await window.storage.set(key, JSON.stringify(value), false);
-  } catch {
-    /* non-blocking */
-  }
-}
-
-/* ---------------------------------------------------------
-   SMALL UI PRIMITIVES
---------------------------------------------------------- */
-
-function StatusPill({ status }) {
-  const map = {
-    "Terkirim": { bg: "var(--pill-sent-bg)", fg: "var(--pill-sent-fg)" },
-    "Ditinjau": { bg: "var(--pill-review-bg)", fg: "var(--pill-review-fg)" },
-    "Interview": { bg: "var(--pill-interview-bg)", fg: "var(--pill-interview-fg)" },
-  };
-  const c = map[status] || map["Terkirim"];
-  return (
-    <span
-      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium"
-      style={{ background: c.bg, color: c.fg }}
-    >
-      <span className="w-1.5 h-1.5 rounded-full" style={{ background: c.fg }} />
-      {status}
-    </span>
-  );
-}
-
-function LiveDot() {
-  return (
-    <span className="relative inline-flex w-2 h-2">
-      <span className="live-ping absolute inline-flex h-full w-full rounded-full opacity-75" />
-      <span className="relative inline-flex rounded-full w-2 h-2" style={{ background: "var(--accent)" }} />
-    </span>
-  );
-}
-
-/* ---------------------------------------------------------
-   MAIN APP
---------------------------------------------------------- */
-
-export default function App() {
-  const [view, setView] = useState("landing"); // landing | dashboard
-  const [authModal, setAuthModal] = useState(null); // 'login' | 'register' | null
-  const [applyJob, setApplyJob] = useState(null);
-  const [users, setUsers] = useState([]);
-  const [session, setSession] = useState(null); // {name,email}
-  const [applications, setApplications] = useState([]);
-  const [dashTab, setDashTab] = useState("lowongan");
-  const [loaded, setLoaded] = useState(false);
-  const [now, setNow] = useState(new Date());
-
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 1000 * 30);
-    return () => clearInterval(t);
-  }, []);
-
-  useEffect(() => {
-    (async () => {
-      const u = await storageGet("lintasin:users", []);
-      const s = await storageGet("lintasin:session", null);
-      setUsers(u);
-      if (s) {
-        setSession(s);
-        setView("dashboard");
-        const apps = await storageGet(`lintasin:applications:${s.email}`, []);
-        setApplications(apps);
-      }
-      setLoaded(true);
-    })();
-  }, []);
-
-  const openJobs = JOBS.length;
-
-  function requireAuthThen(action) {
-    if (!session) {
-      setAuthModal("login");
-      return;
-    }
-    action();
-  }
-
-  async function handleRegister({ name, email, password }) {
-    if (users.some((u) => u.email === email)) {
-      return "Email ini sudah terdaftar. Coba masuk saja.";
-    }
-    const nextUsers = [...users, { name, email, password }];
-    setUsers(nextUsers);
-    await storageSet("lintasin:users", nextUsers);
-    const s = { name, email };
-    setSession(s);
-    await storageSet("lintasin:session", s);
-    setApplications([]);
-    setAuthModal(null);
-    setView("dashboard");
-    return null;
-  }
-
-  async function handleLogin({ email, password }) {
-    const found = users.find((u) => u.email === email && u.password === password);
-    if (!found) return "Email atau kata sandi salah.";
-    const s = { name: found.name, email: found.email };
-    setSession(s);
-    await storageSet("lintasin:session", s);
-    const apps = await storageGet(`lintasin:applications:${email}`, []);
-    setApplications(apps);
-    setAuthModal(null);
-    setView("dashboard");
-    return null;
-  }
-
-  async function handleLogout() {
-    setSession(null);
-    await storageSet("lintasin:session", null);
-    setView("landing");
-    setDashTab("lowongan");
-  }
-
-  async function submitApplication(job, note) {
-    if (!session) return;
-    const already = applications.some((a) => a.jobId === job.id);
-    if (already) {
-      setApplyJob(null);
-      return;
-    }
-    const entry = {
-      jobId: job.id,
-      title: job.title,
-      company: job.company,
-      note,
-      status: "Terkirim",
-      appliedAt: new Date().toISOString(),
-    };
-    const next = [entry, ...applications];
-    setApplications(next);
-    await storageSet(`lintasin:applications:${session.email}`, next);
-    setApplyJob(null);
-    setDashTab("lamaran");
-    setView("dashboard");
-  }
-
-  if (!loaded) {
-    return (
-      <div className="min-h-screen flex items-center justify-center" style={{ background: "var(--bg)" }}>
-        <GlobalStyle />
-        <div className="text-sm" style={{ color: "var(--muted)" }}>Memuat…</div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen" style={{ background: "var(--bg)", color: "var(--ink)" }}>
-      <GlobalStyle />
-
-      <NavBar
-        session={session}
-        view={view}
-        setView={setView}
-        onLogin={() => setAuthModal("login")}
-        onRegister={() => setAuthModal("register")}
-        onLogout={handleLogout}
-      />
-
-      {view === "landing" && (
-        <Landing
-          now={now}
-          openJobs={openJobs}
-          onApply={(job) => requireAuthThen(() => setApplyJob(job))}
-          onRegister={() => setAuthModal("register")}
-          appliedIds={applications.map((a) => a.jobId)}
-        />
-      )}
-
-      {view === "dashboard" && session && (
-        <Dashboard
-          session={session}
-          dashTab={dashTab}
-          setDashTab={setDashTab}
-          applications={applications}
-          onApply={(job) => setApplyJob(job)}
-          appliedIds={applications.map((a) => a.jobId)}
-        />
-      )}
-
-      <Footer />
-
-      {authModal && (
-        <AuthModal
-          mode={authModal}
-          setMode={setAuthModal}
-          onClose={() => setAuthModal(null)}
-          onLogin={handleLogin}
-          onRegister={handleRegister}
-        />
-      )}
-
-      {applyJob && (
-        <ApplyModal
-          job={applyJob}
-          session={session}
-          onClose={() => setApplyJob(null)}
-          onSubmit={submitApplication}
-          already={applications.some((a) => a.jobId === applyJob.id)}
-        />
-      )}
-    </div>
-  );
-}
-
-/* ---------------------------------------------------------
-   NAVBAR
---------------------------------------------------------- */
-
-function NavBar({ session, view, setView, onLogin, onRegister, onLogout }) {
-  return (
-    <header className="sticky top-0 z-30 backdrop-blur border-b" style={{ borderColor: "var(--line)", background: "var(--bg-translucent)" }}>
-      <div className="max-w-6xl mx-auto px-5 md:px-8 h-16 flex items-center justify-between">
-        <button
-          onClick={() => setView("landing")}
-          className="flex items-center gap-2 font-semibold tracking-tight"
-          style={{ fontFamily: "var(--font-display)", fontSize: "1.15rem" }}
-        >
-          <span className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: "var(--ink)" }}>
-            <Globe2 size={15} color="var(--bg)" />
-          </span>
-          Lintasin
-        </button>
-
-        {session ? (
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setView("dashboard")}
-              className="hidden sm:inline text-sm px-3 py-1.5 rounded-full transition"
-              style={{
-                background: view === "dashboard" ? "var(--ink)" : "transparent",
-                color: view === "dashboard" ? "var(--bg)" : "var(--ink)",
-                border: "1px solid var(--line)",
-              }}
-            >
-              Dashboard
-            </button>
-            <div className="hidden sm:flex items-center gap-2 text-sm" style={{ color: "var(--muted)" }}>
-              <UserRound size={16} />
-              {session.name.split(" ")[0]}
-            </div>
-            <button
-              onClick={onLogout}
-              className="flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-full border transition hover:opacity-70"
-              style={{ borderColor: "var(--line)" }}
-            >
-              <LogOut size={14} /> Keluar
-            </button>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={onLogin}
-              className="flex items-center gap-1.5 text-sm px-3.5 py-1.5 rounded-full transition hover:opacity-70"
-              style={{ color: "var(--ink)" }}
-            >
-              <LogIn size={14} /> Masuk
-            </button>
-            <button
-              onClick={onRegister}
-              className="flex items-center gap-1.5 text-sm px-3.5 py-1.5 rounded-full transition"
-              style={{ background: "var(--accent)", color: "var(--ink)" }}
-            >
-              <UserPlus size={14} /> Daftar Gratis
-            </button>
-          </div>
-        )}
-      </div>
-    </header>
-  );
-}
-
-/* ---------------------------------------------------------
-   LANDING
---------------------------------------------------------- */
-
-function Landing({ now, openJobs, onApply, onRegister, appliedIds }) {
-  return (
-    <main>
-      {/* HERO */}
-      <section className="max-w-6xl mx-auto px-5 md:px-8 pt-16 md:pt-24 pb-14">
-        <div className="max-w-2xl">
-          <div
-            className="inline-flex items-center gap-2 text-xs font-medium px-3 py-1 rounded-full mb-6"
-            style={{ background: "var(--chip-bg)", color: "var(--ink)" }}
-          >
-            <LiveDot /> {openJobs} lowongan remote dibuka minggu ini
-          </div>
-          <h1
-            className="leading-[1.05] tracking-tight"
-            style={{ fontFamily: "var(--font-display)", fontSize: "clamp(2.3rem, 5vw, 3.6rem)", fontWeight: 600 }}
-          >
-            Kerja remote,
-            <br />
-            tanpa batas zona waktu.
-          </h1>
-          <p className="mt-5 text-base md:text-lg" style={{ color: "var(--muted)", maxWidth: "34rem" }}>
-            Lintasin menghubungkan talenta Indonesia dengan perusahaan yang merekrut
-            jarak jauh — dari fresh graduate sampai profesional. Buat profil sekali,
-            lamar berkali-kali.
-          </p>
-          <div className="mt-8 flex flex-wrap items-center gap-3">
-            <button
-              onClick={onRegister}
-              className="px-5 py-3 rounded-full text-sm font-medium transition hover:opacity-85"
-              style={{ background: "var(--ink)", color: "var(--bg)" }}
-            >
-              Buat Akun Gratis
-            </button>
-            <a
-              href="#lowongan"
-              className="px-5 py-3 rounded-full text-sm font-medium border transition hover:opacity-70"
-              style={{ borderColor: "var(--line)" }}
-            >
-              Lihat Semua Lowongan
-            </a>
-          </div>
-          <p className="mt-3 text-xs" style={{ color: "var(--muted)" }}>
-            Gratis untuk pencari kerja. Tidak perlu kartu kredit.
-          </p>
-        </div>
-      </section>
-
-      {/* WORLD CLOCK STRIP — signature element */}
-      <section className="border-y" style={{ borderColor: "var(--line)", background: "var(--ink)" }}>
-        <div className="max-w-6xl mx-auto px-5 md:px-8 py-5 overflow-x-auto">
-          <div className="flex items-center gap-8 min-w-max">
-            <span className="text-xs uppercase tracking-wider flex items-center gap-2" style={{ color: "var(--accent)", fontFamily: "var(--font-mono)" }}>
-              <Globe2 size={13} /> Tim kami online di
-            </span>
-            {WORLD_CLOCKS.map((c) => {
-              const local = new Date(now.getTime() + (c.offset * 60 - now.getTimezoneOffset()) * 60000);
-              const hh = local.getHours();
-              const isAwake = hh >= 7 && hh <= 22;
-              const time = local.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
-              return (
-                <div key={c.city} className="flex items-center gap-2 text-sm" style={{ color: "var(--bg)" }}>
-                  <span
-                    className="w-1.5 h-1.5 rounded-full"
-                    style={{ background: isAwake ? "var(--accent)" : "var(--muted)" }}
-                  />
-                  <span style={{ fontFamily: "var(--font-mono)" }}>{time}</span>
-                  <span style={{ opacity: 0.6 }}>{c.city} · {c.zone}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* STATS */}
-      <section className="max-w-6xl mx-auto px-5 md:px-8 py-14 grid grid-cols-2 md:grid-cols-4 gap-6">
-        {[
-          ["1.240+", "lowongan remote"],
-          ["380", "perusahaan mitra"],
-          ["12.900", "pelamar aktif"],
-          ["4.6/5", "rating pengguna"],
-        ].map(([n, l]) => (
-          <div key={l}>
-            <div style={{ fontFamily: "var(--font-display)", fontSize: "1.9rem", fontWeight: 600 }}>{n}</div>
-            <div className="text-sm mt-1" style={{ color: "var(--muted)" }}>{l}</div>
-          </div>
-        ))}
-      </section>
-
-      {/* FEATURES */}
-      <section className="max-w-6xl mx-auto px-5 md:px-8 py-8">
-        <h2 style={{ fontFamily: "var(--font-display)", fontSize: "1.6rem", fontWeight: 600 }}>
-          Dibuat untuk realita kerja jarak jauh
-        </h2>
-        <p className="mt-2 text-sm max-w-xl" style={{ color: "var(--muted)" }}>
-          Bukan sekadar papan lowongan. Lintasin membantu kamu melacak setiap lamaran
-          dari kirim sampai diterima kerja.
-        </p>
-        <div className="mt-8 grid md:grid-cols-3 gap-5">
-          {[
-            { icon: Briefcase, title: "Lowongan terverifikasi", body: "Setiap perusahaan diverifikasi sebelum boleh memasang lowongan remote." },
-            { icon: FileText, title: "Satu profil, banyak lamaran", body: "Lengkapi profil sekali, lalu lamar ke banyak posisi tanpa isi ulang." },
-            { icon: CheckCircle2, title: "Lacak status real-time", body: "Pantau status setiap lamaran: terkirim, ditinjau, atau interview." },
-          ].map((f) => (
-            <div key={f.title} className="p-6 rounded-2xl border" style={{ borderColor: "var(--line)" }}>
-              <f.icon size={20} />
-              <div className="mt-4 font-medium" style={{ fontFamily: "var(--font-display)" }}>{f.title}</div>
-              <div className="mt-1.5 text-sm" style={{ color: "var(--muted)" }}>{f.body}</div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* JOBS */}
-      <section id="lowongan" className="max-w-6xl mx-auto px-5 md:px-8 py-16">
-        <div className="flex items-end justify-between mb-6">
-          <h2 style={{ fontFamily: "var(--font-display)", fontSize: "1.6rem", fontWeight: 600 }}>
-            Lowongan pilihan
-          </h2>
-          <span className="text-sm hidden sm:inline" style={{ color: "var(--muted)" }}>{JOBS.length} posisi terbuka</span>
-        </div>
-        <div className="grid md:grid-cols-2 gap-4">
-          {JOBS.map((job) => (
-            <JobCard key={job.id} job={job} onApply={() => onApply(job)} applied={appliedIds.includes(job.id)} />
-          ))}
-        </div>
-      </section>
-
-      {/* HOW IT WORKS */}
-      <section className="border-t" style={{ borderColor: "var(--line)" }}>
-        <div className="max-w-6xl mx-auto px-5 md:px-8 py-16">
-          <h2 style={{ fontFamily: "var(--font-display)", fontSize: "1.6rem", fontWeight: 600 }}>
-            Tiga langkah menuju kerja remote
-          </h2>
-          <div className="mt-8 grid md:grid-cols-3 gap-8">
-            {[
-              ["01", "Daftar akun", "Buat akun gratis dengan email kamu, hanya butuh dua menit."],
-              ["02", "Lengkapi profil", "Tambahkan pengalaman, skill, dan preferensi kerja remote."],
-              ["03", "Lamar pekerjaan", "Pilih lowongan yang cocok dan kirim lamaran dalam satu klik."],
-            ].map(([n, t, b]) => (
-              <div key={n}>
-                <div style={{ fontFamily: "var(--font-mono)", color: "var(--accent-strong)", fontSize: "0.85rem" }}>{n}</div>
-                <div className="mt-2 font-medium" style={{ fontFamily: "var(--font-display)" }}>{t}</div>
-                <div className="mt-1.5 text-sm" style={{ color: "var(--muted)" }}>{b}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* CTA */}
-      <section className="max-w-6xl mx-auto px-5 md:px-8 py-16">
-        <div className="rounded-3xl p-10 md:p-14 flex flex-col md:flex-row items-start md:items-center justify-between gap-6" style={{ background: "var(--ink)" }}>
-          <div>
-            <div style={{ fontFamily: "var(--font-display)", fontSize: "1.5rem", fontWeight: 600, color: "var(--bg)" }}>
-              Siap kerja dari mana saja?
-            </div>
-            <div className="mt-2 text-sm" style={{ color: "rgba(250,250,248,0.7)" }}>
-              Bergabung dengan ribuan pencari kerja lain di Lintasin.
-            </div>
-          </div>
-          <button
-            onClick={onRegister}
-            className="px-6 py-3 rounded-full text-sm font-medium whitespace-nowrap transition hover:opacity-85"
-            style={{ background: "var(--accent)", color: "var(--ink)" }}
-          >
-            Buat Akun Gratis
-          </button>
-        </div>
-      </section>
-    </main>
-  );
-}
-
-function JobCard({ job, onApply, applied }) {
-  return (
-    <div className="p-5 rounded-2xl border flex flex-col gap-3" style={{ borderColor: "var(--line)" }}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="font-medium" style={{ fontFamily: "var(--font-display)" }}>{job.title}</div>
-          <div className="flex items-center gap-1.5 mt-1 text-sm" style={{ color: "var(--muted)" }}>
-            <Building2 size={13} /> {job.company}
-          </div>
-        </div>
-        <span className="text-xs px-2 py-1 rounded-full whitespace-nowrap" style={{ background: "var(--chip-bg)" }}>{job.type}</span>
-      </div>
-      <div className="flex flex-wrap gap-1.5">
-        {job.tags.map((t) => (
-          <span key={t} className="text-xs px-2 py-0.5 rounded-full border" style={{ borderColor: "var(--line)", color: "var(--muted)" }}>{t}</span>
-        ))}
-      </div>
-      <div className="flex items-center gap-4 text-xs" style={{ color: "var(--muted)" }}>
-        <span className="flex items-center gap-1"><Clock size={12} /> {job.tz}</span>
-        <span className="flex items-center gap-1"><Wallet size={12} /> {job.salary}</span>
-      </div>
-      <button
-        onClick={onApply}
-        disabled={applied}
-        className="mt-1 self-start flex items-center gap-1.5 text-sm px-4 py-2 rounded-full transition"
-        style={
-          applied
-            ? { background: "var(--chip-bg)", color: "var(--muted)" }
-            : { background: "var(--ink)", color: "var(--bg)" }
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Remote Work · Data Entry & Admin</title>
+    <!-- Font Awesome 6 (free) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
         }
-      >
-        {applied ? (
-          <>
-            <CheckCircle2 size={14} /> Sudah dilamar
-          </>
-        ) : (
-          <>
-            Lamar sekarang <ChevronRight size={14} />
-          </>
-        )}
-      </button>
+
+        body {
+            background: linear-gradient(145deg, #f6f9fc 0%, #e9f0f5 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 1.5rem;
+        }
+
+        /* main card – glassmorphism */
+        .portal {
+            max-width: 1100px;
+            width: 100%;
+            background: rgba(255, 255, 255, 0.70);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border-radius: 48px;
+            box-shadow: 0 25px 50px -10px rgba(0, 20, 30, 0.25), inset 0 1px 2px rgba(255,255,255,0.6);
+            padding: 2.5rem 2.8rem;
+            transition: all 0.2s ease;
+            border: 1px solid rgba(255,255,255,0.3);
+        }
+
+        @media (max-width: 700px) {
+            .portal {
+                padding: 2rem 1.5rem;
+                border-radius: 32px;
+            }
+        }
+
+        /* header */
+        .brand {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            margin-bottom: 2.5rem;
+        }
+
+        .brand h1 {
+            font-size: 1.9rem;
+            font-weight: 600;
+            letter-spacing: -0.02em;
+            color: #0b2a3b;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .brand h1 i {
+            color: #2a7faa;
+            background: rgba(42, 127, 170, 0.12);
+            padding: 10px 12px;
+            border-radius: 40px;
+            font-size: 1.6rem;
+        }
+
+        .brand-badge {
+            background: #1f4b5e;
+            color: white;
+            padding: 0.5rem 1.5rem;
+            border-radius: 60px;
+            font-size: 0.9rem;
+            font-weight: 500;
+            letter-spacing: 0.3px;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.02);
+        }
+
+        /* tabs */
+        .tab-bar {
+            display: flex;
+            gap: 0.5rem;
+            background: rgba(220, 235, 245, 0.5);
+            padding: 0.5rem;
+            border-radius: 60px;
+            margin-bottom: 2.5rem;
+            flex-wrap: wrap;
+            border: 1px solid rgba(255,255,255,0.3);
+        }
+
+        .tab-btn {
+            background: transparent;
+            border: none;
+            padding: 0.7rem 1.8rem;
+            border-radius: 40px;
+            font-weight: 550;
+            font-size: 0.95rem;
+            color: #1e4053;
+            cursor: pointer;
+            transition: 0.18s ease;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex: 1 0 auto;
+            justify-content: center;
+        }
+
+        .tab-btn i {
+            font-size: 1.1rem;
+            opacity: 0.7;
+        }
+
+        .tab-btn.active {
+            background: #ffffff;
+            color: #0b2a3b;
+            box-shadow: 0 6px 14px rgba(0, 40, 60, 0.08);
+            font-weight: 600;
+        }
+
+        .tab-btn:hover:not(.active) {
+            background: rgba(255,255,255,0.4);
+        }
+
+        /* panels */
+        .panel {
+            display: none;
+            animation: fadeUp 0.25s ease;
+        }
+
+        .panel.active {
+            display: block;
+        }
+
+        @keyframes fadeUp {
+            0% { opacity: 0.4; transform: translateY(8px); }
+            100% { opacity: 1; transform: translateY(0); }
+        }
+
+        .panel-title {
+            font-size: 1.6rem;
+            font-weight: 600;
+            color: #0b2a3b;
+            margin-bottom: 0.3rem;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .panel-desc {
+            color: #386480;
+            margin-bottom: 2rem;
+            font-size: 1rem;
+            border-left: 4px solid #5f9fc0;
+            padding-left: 1rem;
+            background: rgba(90, 150, 190, 0.04);
+            border-radius: 0 12px 12px 0;
+        }
+
+        /* form grid */
+        .form-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1.5rem 2rem;
+        }
+
+        @media (max-width: 650px) {
+            .form-grid {
+                grid-template-columns: 1fr;
+                gap: 1rem;
+            }
+        }
+
+        .field-group {
+            display: flex;
+            flex-direction: column;
+            gap: 0.4rem;
+        }
+
+        .field-group label {
+            font-weight: 500;
+            font-size: 0.85rem;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+            color: #1b4b62;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .field-group label i {
+            color: #3d7a99;
+            width: 18px;
+        }
+
+        .field-group input, 
+        .field-group select,
+        .field-group textarea {
+            background: white;
+            border: 1px solid #d9e6ef;
+            border-radius: 20px;
+            padding: 0.9rem 1.2rem;
+            font-size: 0.95rem;
+            transition: 0.15s;
+            outline: none;
+            width: 100%;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.01);
+        }
+
+        .field-group input:focus,
+        .field-group select:focus,
+        .field-group textarea:focus {
+            border-color: #3d8bb0;
+            box-shadow: 0 0 0 4px rgba(60, 140, 180, 0.15);
+        }
+
+        .field-group textarea {
+            min-height: 90px;
+            resize: vertical;
+        }
+
+        .field-group .hint {
+            font-size: 0.75rem;
+            color: #5e7e92;
+            margin-top: 4px;
+            padding-left: 10px;
+        }
+
+        .full-width {
+            grid-column: 1 / -1;
+        }
+
+        /* action buttons */
+        .actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 1rem;
+            margin-top: 2.2rem;
+            border-top: 1px solid rgba(60, 120, 150, 0.15);
+            padding-top: 2rem;
+        }
+
+        .btn {
+            border: none;
+            background: white;
+            padding: 0.8rem 2rem;
+            border-radius: 60px;
+            font-weight: 550;
+            display: inline-flex;
+            align-items: center;
+            gap: 12px;
+            font-size: 0.95rem;
+            cursor: pointer;
+            transition: 0.15s ease;
+            border: 1px solid transparent;
+            color: #1a4053;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.02);
+        }
+
+        .btn-primary {
+            background: #1e4f67;
+            color: white;
+            box-shadow: 0 10px 18px -8px rgba(20, 70, 100, 0.3);
+        }
+
+        .btn-primary:hover {
+            background: #123b4f;
+            transform: scale(0.98);
+            box-shadow: 0 6px 12px -6px rgba(10, 50, 70, 0.3);
+        }
+
+        .btn-outline {
+            background: transparent;
+            border: 1px solid #b6cfde;
+        }
+
+        .btn-outline:hover {
+            background: rgba(255,255,255,0.3);
+            border-color: #5f98b5;
+        }
+
+        .btn-success {
+            background: #1f7b5a;
+            color: white;
+            box-shadow: 0 10px 18px -8px rgba(20, 100, 70, 0.25);
+        }
+
+        .btn-success:hover {
+            background: #146345;
+            transform: scale(0.98);
+        }
+
+        .btn i {
+            font-size: 1rem;
+        }
+
+        /* job cards in apply panel */
+        .job-list {
+            display: flex;
+            flex-direction: column;
+            gap: 1.2rem;
+            margin: 1.8rem 0 1rem;
+        }
+
+        .job-card {
+            background: white;
+            border-radius: 24px;
+            padding: 1.5rem 1.8rem;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            box-shadow: 0 4px 12px rgba(0, 20, 30, 0.04);
+            border: 1px solid rgba(200, 220, 235, 0.4);
+            transition: 0.1s ease;
+        }
+
+        .job-card:hover {
+            border-color: #9bbdd2;
+            background: #fafdff;
+        }
+
+        .job-info {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .job-title {
+            font-weight: 600;
+            font-size: 1.1rem;
+            color: #0b2a3b;
+        }
+
+        .job-meta {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px 18px;
+            font-size: 0.85rem;
+            color: #336079;
+        }
+
+        .job-meta i {
+            margin-right: 4px;
+            color: #4d87a5;
+        }
+
+        .apply-btn {
+            background: #e7f0f8;
+            border: none;
+            padding: 0.6rem 1.8rem;
+            border-radius: 40px;
+            font-weight: 500;
+            color: #124257;
+            cursor: pointer;
+            transition: 0.12s;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.9rem;
+        }
+
+        .apply-btn i {
+            color: #2a7faa;
+        }
+
+        .apply-btn:hover {
+            background: #cde1ef;
+            transform: scale(0.97);
+        }
+
+        .apply-btn.applied {
+            background: #d2e6d9;
+            color: #1b634a;
+        }
+
+        /* status message */
+        .toast-message {
+            background: #1d4b5e;
+            color: white;
+            padding: 0.9rem 1.8rem;
+            border-radius: 60px;
+            font-weight: 450;
+            font-size: 0.95rem;
+            display: inline-flex;
+            align-items: center;
+            gap: 14px;
+            box-shadow: 0 10px 20px -5px rgba(0,0,0,0.1);
+            margin-top: 1rem;
+        }
+
+        .toast-message i {
+            font-size: 1.2rem;
+        }
+
+        .inline-toast {
+            margin: 1.2rem 0 0.5rem;
+        }
+
+        .flex-right {
+            display: flex;
+            justify-content: flex-end;
+        }
+
+        /* misc */
+        .divider {
+            height: 1px;
+            background: linear-gradient(to right, transparent, #b6d0df, transparent);
+            margin: 1.5rem 0;
+        }
+
+        .text-small {
+            font-size: 0.8rem;
+            color: #4d6f84;
+        }
+
+        .mt-1 { margin-top: 0.5rem; }
+        .mb-1 { margin-bottom: 0.5rem; }
+        .gap-2 { gap: 0.8rem; }
+
+        /* responsive tweaks */
+        @media (max-width: 550px) {
+            .brand h1 { font-size: 1.5rem; }
+            .tab-btn { padding: 0.6rem 0.8rem; font-size: 0.8rem; }
+            .actions { flex-direction: column; align-items: stretch; }
+            .actions .btn { justify-content: center; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="portal">
+    <!-- header -->
+    <div class="brand">
+        <h1><i class="fas fa-briefcase"></i> RemoteHire</h1>
+        <span class="brand-badge"><i class="fas fa-globe"></i> data · admin · remote</span>
     </div>
-  );
-}
 
-/* ---------------------------------------------------------
-   DASHBOARD
---------------------------------------------------------- */
-
-function Dashboard({ session, dashTab, setDashTab, applications, onApply, appliedIds }) {
-  const tabs = [
-    { id: "lowongan", label: "Lowongan", icon: LayoutGrid },
-    { id: "lamaran", label: "Lamaran Saya", icon: FileText },
-    { id: "profil", label: "Profil", icon: UserRound },
-  ];
-
-  return (
-    <main className="max-w-6xl mx-auto px-5 md:px-8 py-10">
-      <div className="mb-8">
-        <div className="text-sm" style={{ color: "var(--muted)" }}>Selamat datang kembali,</div>
-        <h1 style={{ fontFamily: "var(--font-display)", fontSize: "1.8rem", fontWeight: 600 }}>{session.name}</h1>
-      </div>
-
-      <div className="flex gap-2 mb-8 border-b" style={{ borderColor: "var(--line)" }}>
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setDashTab(t.id)}
-            className="flex items-center gap-1.5 text-sm px-3 py-2.5 -mb-px border-b-2 transition"
-            style={{
-              borderColor: dashTab === t.id ? "var(--ink)" : "transparent",
-              color: dashTab === t.id ? "var(--ink)" : "var(--muted)",
-              fontWeight: dashTab === t.id ? 600 : 400,
-            }}
-          >
-            <t.icon size={15} /> {t.label}
-          </button>
-        ))}
-      </div>
-
-      {dashTab === "lowongan" && (
-        <div className="grid md:grid-cols-2 gap-4">
-          {JOBS.map((job) => (
-            <JobCard key={job.id} job={job} onApply={() => onApply(job)} applied={appliedIds.includes(job.id)} />
-          ))}
-        </div>
-      )}
-
-      {dashTab === "lamaran" && (
-        <div>
-          {applications.length === 0 ? (
-            <div className="text-center py-20 rounded-2xl border" style={{ borderColor: "var(--line)" }}>
-              <Sparkles size={22} className="mx-auto" style={{ color: "var(--muted)" }} />
-              <div className="mt-3 text-sm" style={{ color: "var(--muted)" }}>
-                Belum ada lamaran. Yuk lihat lowongan dan kirim lamaran pertamamu.
-              </div>
-              <button
-                onClick={() => setDashTab("lowongan")}
-                className="mt-4 text-sm px-4 py-2 rounded-full"
-                style={{ background: "var(--ink)", color: "var(--bg)" }}
-              >
-                Jelajahi Lowongan
-              </button>
-            </div>
-          ) : (
-            <div className="rounded-2xl border overflow-hidden" style={{ borderColor: "var(--line)" }}>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left" style={{ background: "var(--chip-bg)" }}>
-                    <th className="px-4 py-3 font-medium">Posisi</th>
-                    <th className="px-4 py-3 font-medium hidden sm:table-cell">Perusahaan</th>
-                    <th className="px-4 py-3 font-medium hidden md:table-cell">Tanggal</th>
-                    <th className="px-4 py-3 font-medium">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {applications.map((a, i) => (
-                    <tr key={i} className="border-t" style={{ borderColor: "var(--line)" }}>
-                      <td className="px-4 py-3">{a.title}</td>
-                      <td className="px-4 py-3 hidden sm:table-cell" style={{ color: "var(--muted)" }}>{a.company}</td>
-                      <td className="px-4 py-3 hidden md:table-cell" style={{ color: "var(--muted)" }}>
-                        {new Date(a.appliedAt).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}
-                      </td>
-                      <td className="px-4 py-3"><StatusPill status={a.status} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
-      {dashTab === "profil" && (
-        <div className="max-w-md p-6 rounded-2xl border" style={{ borderColor: "var(--line)" }}>
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-full flex items-center justify-center text-sm font-medium" style={{ background: "var(--ink)", color: "var(--bg)" }}>
-              {session.name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase()}
-            </div>
-            <div>
-              <div className="font-medium">{session.name}</div>
-              <div className="text-sm" style={{ color: "var(--muted)" }}>{session.email}</div>
-            </div>
-          </div>
-          <div className="mt-6 pt-6 border-t text-sm" style={{ borderColor: "var(--line)", color: "var(--muted)" }}>
-            <div className="flex justify-between py-1.5">
-              <span>Total lamaran</span>
-              <span style={{ color: "var(--ink)" }}>{applications.length}</span>
-            </div>
-            <div className="flex justify-between py-1.5">
-              <span>Status keanggotaan</span>
-              <span style={{ color: "var(--ink)" }}>Pencari Kerja — Gratis</span>
-            </div>
-          </div>
-        </div>
-      )}
-    </main>
-  );
-}
-
-/* ---------------------------------------------------------
-   AUTH MODAL
---------------------------------------------------------- */
-
-function AuthModal({ mode, setMode, onClose, onLogin, onRegister }) {
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function submit(e) {
-    e.preventDefault();
-    setError("");
-    setBusy(true);
-    const err =
-      mode === "login"
-        ? await onLogin({ email: email.trim().toLowerCase(), password })
-        : await onRegister({ name: name.trim(), email: email.trim().toLowerCase(), password });
-    setBusy(false);
-    if (err) setError(err);
-  }
-
-  return (
-    <ModalShell onClose={onClose}>
-      <div className="mb-6">
-        <div style={{ fontFamily: "var(--font-display)", fontSize: "1.3rem", fontWeight: 600 }}>
-          {mode === "login" ? "Masuk ke Lintasin" : "Buat akun baru"}
-        </div>
-        <div className="text-sm mt-1" style={{ color: "var(--muted)" }}>
-          {mode === "login" ? "Masuk untuk melamar dan melacak lamaranmu." : "Gratis, hanya butuh dua menit."}
-        </div>
-      </div>
-
-      <form onSubmit={submit} className="flex flex-col gap-3">
-        {mode === "register" && (
-          <Field label="Nama lengkap">
-            <input required value={name} onChange={(e) => setName(e.target.value)} className="input" placeholder="Rangga Aditia" />
-          </Field>
-        )}
-        <Field label="Email">
-          <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="input" placeholder="kamu@email.com" />
-        </Field>
-        <Field label="Kata sandi">
-          <input required minLength={4} type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="input" placeholder="••••••••" />
-        </Field>
-
-        {error && <div className="text-sm" style={{ color: "var(--danger)" }}>{error}</div>}
-
-        <button
-          type="submit"
-          disabled={busy}
-          className="mt-2 py-2.5 rounded-full text-sm font-medium transition hover:opacity-85"
-          style={{ background: "var(--ink)", color: "var(--bg)" }}
-        >
-          {busy ? "Memproses…" : mode === "login" ? "Masuk" : "Buat Akun"}
-        </button>
-      </form>
-
-      <div className="mt-5 text-sm text-center" style={{ color: "var(--muted)" }}>
-        {mode === "login" ? (
-          <>Belum punya akun? <button onClick={() => setMode("register")} className="underline" style={{ color: "var(--ink)" }}>Daftar</button></>
-        ) : (
-          <>Sudah punya akun? <button onClick={() => setMode("login")} className="underline" style={{ color: "var(--ink)" }}>Masuk</button></>
-        )}
-      </div>
-    </ModalShell>
-  );
-}
-
-/* ---------------------------------------------------------
-   APPLY MODAL
---------------------------------------------------------- */
-
-function ApplyModal({ job, session, onClose, onSubmit, already }) {
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function submit(e) {
-    e.preventDefault();
-    setBusy(true);
-    await onSubmit(job, note);
-    setBusy(false);
-  }
-
-  return (
-    <ModalShell onClose={onClose}>
-      <div className="mb-5">
-        <div className="text-xs uppercase tracking-wide mb-1" style={{ color: "var(--accent-strong)", fontFamily: "var(--font-mono)" }}>
-          Lamar Pekerjaan
-        </div>
-        <div style={{ fontFamily: "var(--font-display)", fontSize: "1.25rem", fontWeight: 600 }}>{job.title}</div>
-        <div className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>{job.company} · {job.tz}</div>
-      </div>
-
-      {already ? (
-        <div className="text-sm p-4 rounded-xl flex items-center gap-2" style={{ background: "var(--chip-bg)" }}>
-          <CheckCircle2 size={16} /> Kamu sudah melamar posisi ini.
-        </div>
-      ) : (
-        <form onSubmit={submit} className="flex flex-col gap-3">
-          <Field label={`Melamar sebagai (${session.name})`}>
-            <textarea
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              rows={4}
-              className="input resize-none"
-              placeholder="Ceritakan singkat kenapa kamu cocok untuk posisi ini (opsional)"
-            />
-          </Field>
-          <button
-            type="submit"
-            disabled={busy}
-            className="mt-1 flex items-center justify-center gap-2 py-2.5 rounded-full text-sm font-medium transition hover:opacity-85"
-            style={{ background: "var(--accent)", color: "var(--ink)" }}
-          >
-            <Send size={14} /> {busy ? "Mengirim…" : "Kirim Lamaran"}
-          </button>
-        </form>
-      )}
-    </ModalShell>
-  );
-}
-
-/* ---------------------------------------------------------
-   SHARED SMALL COMPONENTS
---------------------------------------------------------- */
-
-function Field({ label, children }) {
-  return (
-    <label className="flex flex-col gap-1.5">
-      <span className="text-xs font-medium" style={{ color: "var(--muted)" }}>{label}</span>
-      {children}
-    </label>
-  );
-}
-
-function ModalShell({ onClose, children }) {
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: "rgba(16,17,28,0.45)" }}
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-2xl p-6 relative"
-        style={{ background: "var(--bg)", border: "1px solid var(--line)" }}
-      >
-        <button onClick={onClose} className="absolute top-4 right-4 opacity-50 hover:opacity-100 transition">
-          <X size={18} />
-        </button>
-        {children}
-      </div>
+    <!-- tab navigation -->
+    <div class="tab-bar">
+        <button class="tab-btn active" data-tab="login"><i class="fas fa-sign-in-alt"></i> Login</button>
+        <button class="tab-btn" data-tab="register"><i class="fas fa-user-plus"></i> Register</button>
+        <button class="tab-btn" data-tab="apply"><i class="fas fa-paper-plane"></i> Apply</button>
     </div>
-  );
-}
 
-function Footer() {
-  return (
-    <footer className="border-t mt-10" style={{ borderColor: "var(--line)" }}>
-      <div className="max-w-6xl mx-auto px-5 md:px-8 py-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-sm" style={{ color: "var(--muted)" }}>
-        <div className="flex items-center gap-2">
-          <Globe2 size={14} /> Lintasin — kerja remote, tanpa batas zona waktu.
+    <!-- ========== LOGIN PANEL ========== -->
+    <div id="login" class="panel active">
+        <div class="panel-title"><i class="fas fa-lock" style="color: #2a7faa;"></i> Sign in</div>
+        <div class="panel-desc">Access your dashboard to manage applications and profile.</div>
+        <div class="form-grid">
+            <div class="field-group full-width">
+                <label><i class="fas fa-envelope"></i> Email</label>
+                <input type="email" placeholder="you@example.com" id="loginEmail" value="admin@remote.co">
+            </div>
+            <div class="field-group full-width">
+                <label><i class="fas fa-key"></i> Password</label>
+                <input type="password" placeholder="••••••••" id="loginPassword" value="pass123">
+            </div>
         </div>
-        <div>© 2026 Lintasin. Semua hak dilindungi.</div>
-      </div>
-    </footer>
-  );
-}
+        <div class="actions">
+            <span class="text-small"><i class="far fa-clock"></i> Demo: use any credentials</span>
+            <button class="btn btn-primary" id="loginBtn"><i class="fas fa-arrow-right-to-bracket"></i> Log in</button>
+        </div>
+        <div id="loginToast" class="inline-toast"></div>
+    </div>
 
-/* ---------------------------------------------------------
-   GLOBAL STYLE / TOKENS
---------------------------------------------------------- */
+    <!-- ========== REGISTER PANEL ========== -->
+    <div id="register" class="panel">
+        <div class="panel-title"><i class="fas fa-user-edit" style="color: #2a7faa;"></i> Create account</div>
+        <div class="panel-desc">Register as a candidate for remote data entry & admin roles.</div>
+        <div class="form-grid">
+            <div class="field-group">
+                <label><i class="fas fa-user"></i> Full name</label>
+                <input type="text" placeholder="Jane Doe" id="regName" value="Alex Rivera">
+            </div>
+            <div class="field-group">
+                <label><i class="fas fa-envelope"></i> Email</label>
+                <input type="email" placeholder="alex@example.com" id="regEmail" value="alex@remote.io">
+            </div>
+            <div class="field-group">
+                <label><i class="fas fa-key"></i> Password</label>
+                <input type="password" placeholder="min 6 chars" id="regPassword" value="remote123">
+            </div>
+            <div class="field-group">
+                <label><i class="fas fa-badge-check"></i> Role</label>
+                <select id="regRole">
+                    <option value="data-entry">Data Entry</option>
+                    <option value="admin" selected>Admin</option>
+                    <option value="both">Data Entry + Admin</option>
+                </select>
+            </div>
+            <div class="field-group full-width">
+                <label><i class="fas fa-phone"></i> Phone (optional)</label>
+                <input type="text" placeholder="+1 234 567 890" id="regPhone" value="+1 555 0101">
+            </div>
+        </div>
+        <div class="actions">
+            <button class="btn btn-outline" id="clearRegBtn"><i class="fas fa-eraser"></i> Clear</button>
+            <button class="btn btn-success" id="registerBtn"><i class="fas fa-user-plus"></i> Register</button>
+        </div>
+        <div id="registerToast" class="inline-toast"></div>
+    </div>
 
-function GlobalStyle() {
-  return (
-    <style>{`
-      @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+    <!-- ========== APPLY PANEL ========== -->
+    <div id="apply" class="panel">
+        <div class="panel-title"><i class="fas fa-file-signature" style="color: #2a7faa;"></i> Apply for positions</div>
+        <div class="panel-desc">Browse open remote roles. Click “Apply” to submit your interest.</div>
 
-      :root {
-        --bg: #FAFAF7;
-        --bg-translucent: rgba(250,250,247,0.85);
-        --ink: #12142B;
-        --muted: #6B6D7C;
-        --line: #E6E4DC;
-        --chip-bg: #F0EFE8;
-        --accent: #3ECF8E;
-        --accent-strong: #159A63;
-        --danger: #D45B4E;
-        --pill-sent-bg: #EEF0FF; --pill-sent-fg: #4A56C4;
-        --pill-review-bg: #FFF3E0; --pill-review-fg: #B8722A;
-        --pill-interview-bg: #E7F8EE; --pill-interview-fg: #16875C;
-        --font-display: 'Space Grotesk', sans-serif;
-        --font-body: 'Inter', sans-serif;
-        --font-mono: 'JetBrains Mono', monospace;
-      }
+        <!-- job listings -->
+        <div class="job-list" id="jobList">
+            <div class="job-card" data-jobid="1">
+                <div class="job-info">
+                    <span class="job-title"><i class="fas fa-database" style="color: #2f789b;"></i> Data Entry Specialist</span>
+                    <div class="job-meta">
+                        <span><i class="fas fa-clock"></i> Full-time · Remote</span>
+                        <span><i class="fas fa-tag"></i> Data Entry</span>
+                        <span><i class="fas fa-calendar-alt"></i> Immediate</span>
+                    </div>
+                </div>
+                <button class="apply-btn" data-job="Data Entry Specialist"><i class="fas fa-paper-plane"></i> Apply</button>
+            </div>
+            <div class="job-card" data-jobid="2">
+                <div class="job-info">
+                    <span class="job-title"><i class="fas fa-user-cog" style="color: #2f789b;"></i> Admin Assistant (Remote)</span>
+                    <div class="job-meta">
+                        <span><i class="fas fa-clock"></i> Part-time · Remote</span>
+                        <span><i class="fas fa-tag"></i> Admin</span>
+                        <span><i class="fas fa-calendar-alt"></i> Flexible</span>
+                    </div>
+                </div>
+                <button class="apply-btn" data-job="Admin Assistant (Remote)"><i class="fas fa-paper-plane"></i> Apply</button>
+            </div>
+            <div class="job-card" data-jobid="3">
+                <div class="job-info">
+                    <span class="job-title"><i class="fas fa-clipboard-list" style="color: #2f789b;"></i> Data Entry & Admin Coordinator</span>
+                    <div class="job-meta">
+                        <span><i class="fas fa-clock"></i> Full-time · Remote</span>
+                        <span><i class="fas fa-tag"></i> Data + Admin</span>
+                        <span><i class="fas fa-calendar-alt"></i> Urgent</span>
+                    </div>
+                </div>
+                <button class="apply-btn" data-job="Data Entry & Admin Coordinator"><i class="fas fa-paper-plane"></i> Apply</button>
+            </div>
+        </div>
 
-      * { font-family: var(--font-body); }
+        <!-- application form (extra) -->
+        <div style="margin-top: 2rem; background: rgba(255,255,255,0.5); border-radius: 28px; padding: 1.5rem 1.8rem;">
+            <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 1rem;">
+                <i class="fas fa-edit" style="color: #1f5d79;"></i>
+                <span style="font-weight: 500; color: #0b2a3b;">Quick application note</span>
+            </div>
+            <div class="form-grid">
+                <div class="field-group full-width">
+                    <label><i class="fas fa-comment"></i> Cover note (optional)</label>
+                    <textarea id="coverNote" placeholder="Why you're a great fit for remote data/admin work...">Experienced in data entry and admin support, with strong remote collaboration skills.</textarea>
+                </div>
+            </div>
+            <div class="flex-right">
+                <button class="btn btn-primary" id="applyWithNoteBtn"><i class="fas fa-paper-plane"></i> Submit application</button>
+            </div>
+            <div id="applyToast" class="inline-toast"></div>
+        </div>
+    </div>
 
-      .input {
-        width: 100%;
-        padding: 0.6rem 0.8rem;
-        border-radius: 0.7rem;
-        border: 1px solid var(--line);
-        background: var(--bg);
-        font-size: 0.9rem;
-        outline: none;
-        transition: border-color 0.15s;
-      }
-      .input:focus { border-color: var(--ink); }
+    <!-- footer note -->
+    <div style="margin-top: 2.5rem; text-align: center; font-size: 0.8rem; color: #4d7288; border-top: 1px solid rgba(120,170,200,0.15); padding-top: 1.5rem;">
+        <i class="fas fa-laptop-house"></i> Remote work · data entry & admin · demo portal
+    </div>
+</div>
 
-      .live-ping {
-        animation: ping 2s cubic-bezier(0,0,0.2,1) infinite;
-        background: var(--accent);
-      }
-      @keyframes ping {
-        75%, 100% { transform: scale(2.4); opacity: 0; }
-      }
+<script>
+    (function() {
+        // ----- DOM refs -----
+        const tabs = document.querySelectorAll('.tab-btn');
+        const panels = {
+            login: document.getElementById('login'),
+            register: document.getElementById('register'),
+            apply: document.getElementById('apply')
+        };
 
-      @media (prefers-reduced-motion: reduce) {
-        .live-ping { animation: none; }
-      }
-    `}</style>
-  );
-}
+        // toast containers
+        const loginToast = document.getElementById('loginToast');
+        const registerToast = document.getElementById('registerToast');
+        const applyToast = document.getElementById('applyToast');
+
+        // ------ tab switching ------
+        tabs.forEach(btn => {
+            btn.addEventListener('click', function() {
+                const tabId = this.dataset.tab;
+                // remove active class from all tabs & panels
+                tabs.forEach(b => b.classList.remove('active'));
+                Object.values(panels).forEach(p => p.classList.remove('active'));
+                // activate current
+                this.classList.add('active');
+                if (panels[tabId]) panels[tabId].classList.add('active');
+                // clear toasts on tab switch (optional)
+                clearToasts();
+            });
+        });
+
+        function clearToasts() {
+            loginToast.innerHTML = '';
+            registerToast.innerHTML = '';
+            applyToast.innerHTML = '';
+        }
+
+        // ------ helper: show toast ------
+        function showToast(container, message, isError = false) {
+            const icon = isError ? 'fa-circle-exclamation' : 'fa-circle-check';
+            const color = isError ? '#b13a3a' : '#1c6d4f';
+            container.innerHTML = `
+                <div class="toast-message" style="background: ${color};">
+                    <i class="fas ${icon}"></i> ${message}
+                </div>
+            `;
+            // auto dismiss after 5s
+            setTimeout(() => {
+                if (container) container.innerHTML = '';
+            }, 5000);
+        }
+
+        // ========== LOGIN ==========
+        document.getElementById('loginBtn').addEventListener('click', function() {
+            const email = document.getElementById('loginEmail').value.trim();
+            const pass = document.getElementById('loginPassword').value.trim();
+            if (!email || !pass) {
+                showToast(loginToast, 'Please enter email and password.', true);
+                return;
+            }
+            // demo success
+            showToast(loginToast, `Welcome back, ${email.split('@')[0]}! You are logged in.`);
+        });
+
+        // ========== REGISTER ==========
+        document.getElementById('registerBtn').addEventListener('click', function() {
+            const name = document.getElementById('regName').value.trim();
+            const email = document.getElementById('regEmail').value.trim();
+            const password = document.getElementById('regPassword').value.trim();
+            const role = document.getElementById('regRole').value;
+            const phone = document.getElementById('regPhone').value.trim();
+
+            if (!name || !email || !password) {
+                showToast(registerToast, 'Name, email and password are required.', true);
+                return;
+            }
+            if (password.length < 6) {
+                showToast(registerToast, 'Password must be at least 6 characters.', true);
+                return;
+            }
+            // success
+            showToast(registerToast, `🎉 Registration successful! Welcome ${name} (${role}).`);
+        });
+
+        // clear register form
+        document.getElementById('clearRegBtn').addEventListener('click', function() {
+            document.getElementById('regName').value = '';
+            document.getElementById('regEmail').value = '';
+            document.getElementById('regPassword').value = '';
+            document.getElementById('regPhone').value = '';
+            document.getElementById('regRole').selectedIndex = 0;
+            registerToast.innerHTML = '';
+        });
+
+        // ========== APPLY : job cards ==========
+        const applyButtons = document.querySelectorAll('.apply-btn');
+        applyButtons.forEach(btn => {
+            btn.addEventListener('click', function(e) {
+                e.stopPropagation();
+                const jobTitle = this.dataset.job || 'this position';
+                // change button style to applied
+                this.innerHTML = '<i class="fas fa-check"></i> Applied';
+                this.classList.add('applied');
+                this.disabled = true; // prevent multiple clicks
+                // show toast
+                showToast(applyToast, `✅ You applied for "${jobTitle}" successfully!`);
+            });
+        });
+
+        // extra "Submit application" from the note area
+        document.getElementById('applyWithNoteBtn').addEventListener('click', function() {
+            const note = document.getElementById('coverNote').value.trim();
+            const message = note ? `Application submitted with note: "${note.substring(0, 40)}${note.length > 40 ? '…' : ''}"` : 'Application submitted (no note).';
+            showToast(applyToast, `📬 ${message}`);
+        });
+
+        // ========== extra: apply via job card using "apply with note" (demo) ==========
+        // we also add a demo that if you click on job card "apply" it also updates cover? not needed.
+
+        // optional: prefill login with demo, already set
+
+        // reset applied state when switching to apply tab (optional)
+        // but we keep it as is.
+
+        console.log('Remote work portal ready.');
+    })();
+</script>
+</body>
+</html>
